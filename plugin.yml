@@ -1,0 +1,212 @@
+package com.tuservidor.dominio;
+
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
+import net.kyori.adventure.title.Title;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
+import org.bukkit.scheduler.BukkitRunnable;
+import org.bukkit.scheduler.BukkitTask;
+
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+public class DomainExpansion {
+
+    private final DominioPlugin plugin;
+    private final Player caster;
+    private final String nombreDominio;
+    private final int radio;
+    private final int duracionTicks;
+    private final Location centro;
+
+    // Guarda el estado ORIGINAL de cada bloque del caparazon del domo.
+    // Esto es lo que garantiza que nada se destruye de verdad.
+    private final Map<Location, BlockData> bloquesOriginales = new LinkedHashMap<>();
+
+    private BukkitTask tareaEfectos;
+    private BukkitTask tareaContador;
+    private BukkitTask tareaRestauracion;
+    private boolean activo = false;
+
+    private int segundosRestantes;
+
+    public DomainExpansion(DominioPlugin plugin, Player caster, String nombreDominio, int radio, int duracionTicks) {
+        this.plugin = plugin;
+        this.caster = caster;
+        this.nombreDominio = nombreDominio;
+        this.radio = radio;
+        this.duracionTicks = duracionTicks;
+        this.centro = caster.getLocation().clone();
+    }
+
+    public void activar() {
+        activo = true;
+        segundosRestantes = duracionTicks / 20;
+
+        construirCascara();
+        enviarTitulo();
+
+        caster.getWorld().playSound(centro, Sound.ENTITY_WITHER_SPAWN, 1.0f, 0.6f);
+
+        // Particulas y efectos periodicos mientras el dominio esta activo
+        tareaEfectos = new BukkitRunnable() {
+            @Override
+            public void run() {
+                if (!activo) {
+                    cancel();
+                    return;
+                }
+                dibujarParticulas();
+                aplicarEfectosDentro();
+            }
+        }.runTaskTimer(plugin, 0L, 10L); // cada 0.5s
+
+        // Contador regresivo en la hotbar (action bar) para los jugadores dentro
+        tareaContador = new BukkitRunnable() {
+            @Override
+            public void run() {
+                if (!activo) {
+                    cancel();
+                    return;
+                }
+                actualizarContadorHotbar();
+                segundosRestantes--;
+            }
+        }.runTaskTimer(plugin, 0L, 20L); // cada 1s
+
+        // Restauracion automatica al terminar la duracion
+        tareaRestauracion = new BukkitRunnable() {
+            @Override
+            public void run() {
+                restaurar();
+            }
+        }.runTaskLater(plugin, duracionTicks);
+    }
+
+    // Construye solo la "cascara" de una esfera (no rellena el interior),
+    // asi el terreno/las construcciones de dentro quedan intactas.
+    private void construirCascara() {
+        int r2min = (radio - 1) * (radio - 1);
+        int r2max = radio * radio;
+
+        for (int x = -radio; x <= radio; x++) {
+            for (int y = -radio; y <= radio; y++) {
+                for (int z = -radio; z <= radio; z++) {
+                    int distSq = x * x + y * y + z * z;
+                    if (distSq <= r2max && distSq >= r2min) {
+                        Location bloqueLoc = centro.clone().add(x, y, z).getBlock().getLocation();
+                        if (!bloquesOriginales.containsKey(bloqueLoc)) {
+                            bloquesOriginales.put(bloqueLoc, bloqueLoc.getBlock().getBlockData().clone());
+                            bloqueLoc.getBlock().setType(Material.BLACK_CONCRETE, false);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private void enviarTitulo() {
+        Component titulo = Component.text("Expansión de Dominio")
+                .color(NamedTextColor.DARK_PURPLE)
+                .decorate(TextDecoration.BOLD);
+
+        Component subtitulo = Component.text("『 ", NamedTextColor.DARK_GRAY)
+                .append(Component.text(nombreDominio, NamedTextColor.LIGHT_PURPLE)
+                        .decorate(TextDecoration.ITALIC))
+                .append(Component.text(" 』", NamedTextColor.DARK_GRAY));
+
+        Title.Times tiempos = Title.Times.times(
+                Duration.ofMillis(500),
+                Duration.ofSeconds(3),
+                Duration.ofMillis(700)
+        );
+        Title title = Title.title(titulo, subtitulo, tiempos);
+
+        for (Player p : jugadoresDentro()) {
+            p.showTitle(title);
+            p.playSound(p.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 0.6f, 1.4f);
+        }
+    }
+
+    private void dibujarParticulas() {
+        caster.getWorld().spawnParticle(Particle.SMOKE, centro, 40, radio * 0.6, radio * 0.6, radio * 0.6, 0.02);
+        caster.getWorld().spawnParticle(Particle.PORTAL, centro, 60, radio * 0.7, radio * 0.7, radio * 0.7, 0.05);
+    }
+
+    private void aplicarEfectosDentro() {
+        for (LivingEntity ent : centro.getWorld().getNearbyLivingEntities(centro, radio)) {
+            if (ent.equals(caster)) continue;
+            ent.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 30, 1, true, false));
+            ent.addPotionEffect(new PotionEffect(PotionEffectType.DARKNESS, 30, 0, true, false));
+        }
+    }
+
+    // Muestra un contador regresivo estilizado en la action bar (encima de la hotbar)
+    private void actualizarContadorHotbar() {
+        int segundos = Math.max(segundosRestantes, 0);
+        int minutos = segundos / 60;
+        int segRestantes = segundos % 60;
+        String tiempoTexto = String.format("%02d:%02d", minutos, segRestantes);
+
+        NamedTextColor colorTiempo;
+        if (segundos > duracionTicks / 20 * 0.5) {
+            colorTiempo = NamedTextColor.GREEN;
+        } else if (segundos > duracionTicks / 20 * 0.2) {
+            colorTiempo = NamedTextColor.YELLOW;
+        } else {
+            colorTiempo = NamedTextColor.RED;
+        }
+
+        Component barra = Component.text("⏳ ", NamedTextColor.LIGHT_PURPLE)
+                .append(Component.text(nombreDominio + " ", NamedTextColor.DARK_PURPLE).decorate(TextDecoration.BOLD))
+                .append(Component.text(tiempoTexto, colorTiempo).decorate(TextDecoration.BOLD));
+
+        for (Player p : jugadoresDentro()) {
+            p.sendActionBar(barra);
+        }
+    }
+
+    private Iterable<Player> jugadoresDentro() {
+        return centro.getWorld().getPlayers().stream()
+                .filter(p -> p.getLocation().distance(centro) <= radio)
+                .toList();
+    }
+
+    // Restaura EXACTAMENTE los bloques originales. Se puede llamar tanto
+    // por el temporizador como manualmente (por ejemplo en onDisable).
+    public void restaurar() {
+        if (!activo) return;
+        activo = false;
+
+        if (tareaEfectos != null) tareaEfectos.cancel();
+        if (tareaContador != null) tareaContador.cancel();
+        if (tareaRestauracion != null) tareaRestauracion.cancel();
+
+        for (Map.Entry<Location, BlockData> entry : bloquesOriginales.entrySet()) {
+            entry.getKey().getBlock().setBlockData(entry.getValue(), false);
+        }
+        bloquesOriginales.clear();
+
+        if (centro.getWorld() != null) {
+            centro.getWorld().playSound(centro, Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 0.8f);
+            for (Player p : centro.getWorld().getPlayers()) {
+                if (p.getLocation().distance(centro) <= radio + 5) {
+                    p.sendActionBar(Component.empty());
+                }
+            }
+        }
+        caster.sendMessage("§d§lLa expansion de dominio se ha desactivado. Todo ha vuelto a la normalidad.");
+
+        plugin.getDominiosActivos().remove(caster.getUniqueId());
+    }
+}

@@ -1,0 +1,71 @@
+package com.tuservidor.dominio;
+
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandExecutor;
+import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
+
+public class DominioCommand implements CommandExecutor {
+
+    private final DominioPlugin plugin;
+    private final EstrellaDominio estrellaDominio;
+
+    public DominioCommand(DominioPlugin plugin, EstrellaDominio estrellaDominio) {
+        this.plugin = plugin;
+        this.estrellaDominio = estrellaDominio;
+    }
+
+    @Override
+    public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage("Este comando solo puede usarlo un jugador.");
+            return true;
+        }
+
+        if (plugin.getDominiosActivos().containsKey(player.getUniqueId())) {
+            player.sendMessage("§cYa tienes una expansion de dominio activa.");
+            return true;
+        }
+
+        if (args.length < 3) {
+            player.sendMessage("§cUso: /dominio <radio> <segundos> <nombre del dominio>");
+            return true;
+        }
+
+        int radio;
+        int segundos;
+
+        try {
+            radio = Integer.parseInt(args[0]);
+            segundos = Integer.parseInt(args[1]);
+        } catch (NumberFormatException e) {
+            player.sendMessage("§cUso: /dominio <radio> <segundos> <nombre del dominio>");
+            return true;
+        }
+
+        if (radio < 3 || radio > 30) {
+            player.sendMessage("§cEl radio debe estar entre 3 y 30 bloques.");
+            return true;
+        }
+        if (segundos < 3 || segundos > 120) {
+            player.sendMessage("§cLa duracion debe estar entre 3 y 120 segundos.");
+            return true;
+        }
+
+        // El nombre del dominio es todo lo que sigue despues de radio y segundos,
+        // asi el jugador puede ponerle espacios: /dominio 12 20 Malla Infinita
+        StringBuilder nombreBuilder = new StringBuilder();
+        for (int i = 2; i < args.length; i++) {
+            if (i > 2) nombreBuilder.append(" ");
+            nombreBuilder.append(args[i]);
+        }
+        String nombreDominio = nombreBuilder.toString();
+
+        ItemStack estrella = estrellaDominio.crear(nombreDominio, radio, segundos * 20);
+        player.getInventory().addItem(estrella);
+        player.sendMessage("§dSe te ha entregado una §5estrella del wither§d. Haz click derecho para invocar la expansion de dominio.");
+
+        return true;
+    }
+}
